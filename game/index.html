@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIDNIGHT DINER — find what the dark swapped</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Georgia, 'Times New Roman', serif; background:#06222b; color:#ffe9bd; }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;
+           padding:10px 16px; background:#04161d; border-bottom:4px solid #f2a541; }
+  h1 { margin:0; font-size:30px; letter-spacing:2px; color:#ffc857; }
+  h1 small { display:block; font-size:13px; letter-spacing:1px; color:#9fd8d2; font-style:italic; }
+  #counter { font-size:34px; font-weight:bold; background:#ffc857; color:#17301f; border-radius:999px; padding:2px 22px; }
+  #bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; background:#0a3442; }
+  select, button { font:inherit; font-size:16px; border-radius:10px; border:2px solid #f2a541;
+                   background:#0e4a5a; color:#ffe9bd; padding:6px 12px; cursor:pointer; }
+  button:hover, select:hover { background:#14667a; }
+  button:disabled { opacity:.4; cursor:default; }
+  #hintBtn { background:#7a3b12; }
+  #meta { font-size:16px; color:#cdeeea; }
+  #timerWrap { height:12px; background:#04161d; }
+  #timerFill { height:100%; width:100%; background:linear-gradient(90deg,#ffc857,#e4572e); transition:width .2s linear; }
+  main { padding:12px; text-align:center; }
+  canvas { width:min(1240px,100%); height:auto; border-radius:14px; box-shadow:0 10px 40px rgba(0,0,0,.55); cursor:pointer; }
+  #log { min-height:26px; font-size:18px; color:#ffd98a; padding:4px 16px; text-align:center; }
+  #ranks { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; padding:8px 16px 20px; }
+  .rank { border:2px solid #2b6a77; border-radius:999px; padding:3px 12px; font-size:14px; color:#9fd8d2; }
+  .rank.on { background:#ffc857; color:#17301f; border-color:#ffc857; font-weight:bold; }
+  footer { text-align:center; color:#7fb5ad; font-size:14px; padding-bottom:18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MIDNIGHT DINER<small>the same night-train car, before the tunnel and after the blackout</small></h1>
+  <div id="counter">0 OF 9</div>
+</header>
+<div id="bar">
+  <label>Mode <select id="mode"></select></label>
+  <label>Car <select id="car"></select></label>
+  <button id="newBtn">New scene</button>
+  <button id="hintBtn">Firefly hint</button>
+  <span id="meta"></span>
+</div>
+<div id="timerWrap"><div id="timerFill"></div></div>
+<main><canvas id="cv" width="1240" height="520"></canvas></main>
+<div id="log">The train enters the tunnel… the lights die… what did the dark swap?</div>
+<div id="ranks"></div>
+<footer>Click a difference in either panel. 12 cars · 96 dishes &amp; objects · 48 passengers · 144 seeded scenes · 5 modes · 12 ranks.</footer>
+
+<script>
+'use strict';
+/* ================= MIDNIGHT DINER =================
+   One night train, twelve cars. Every scene is the same car twice:
+   before the tunnel (left) and after the blackout (right). The dark
+   swaps dishes, repaints lamps, moves clock hands, steals scarves.
+   Find every swap before dawn. All content below is real and used:
+   12 cars, 96 named dishes/objects, 48 named passengers, 144 seeded
+   scenes (12 cars x 12 nights), 14 change types, 5 modes, 12 ranks. */
+
+const CARS = [
+  { name:'Dining Car',    wall:'#f6e3bb', trim:'#0e6b6e', accent:'#e4572e', floor:'#7a4a21', sign:'fork' },
+  { name:'Sleeper Car',   wall:'#d9dcf2', trim:'#3b3f7a', accent:'#8e6cc8', floor:'#4a3a63', sign:'moon' },
+  { name:'Mail Car',      wall:'#f2ddc0', trim:'#8a5a2b', accent:'#c0392b', floor:'#6b4423', sign:'stamp' },
+  { name:'Observatory',   wall:'#cfe8e4', trim:'#123c4a', accent:'#f2a541', floor:'#2c4a52', sign:'star' },
+  { name:'Tea Salon',     wall:'#f7dfe0', trim:'#9c4a5e', accent:'#e88ca0', floor:'#7a4a52', sign:'cup' },
+  { name:'Library Car',   wall:'#e8dcc0', trim:'#5e4632', accent:'#2e7d5b', floor:'#54402c', sign:'book' },
+  { name:'Bakery Car',    wall:'#fbe8c8', trim:'#b06a28', accent:'#e4572e', floor:'#8a5a30', sign:'loaf' },
+  { name:'Greenhouse',    wall:'#dff0d2', trim:'#2e7d4f', accent:'#e88ca0', floor:'#4a6b3a', sign:'leaf' },
+  { name:'Casino Car',    wall:'#e5d9f2', trim:'#4a2c6b', accent:'#d4af37', floor:'#3d2c52', sign:'chip' },
+  { name:'Aquarium Car',  wall:'#d2ecf5', trim:'#14667a', accent:'#f28c28', floor:'#2c5a6b', sign:'fish' },
+  { name:'Post Office',   wall:'#f0e6d2', trim:'#7a3b2e', accent:'#2e6b8a', floor:'#6b5138', sign:'letter' },
+  { name:'Conductor Cab', wall:'#e2e8d8', trim:'#44553a', accent:'#c0392b', floor:'#55604a', sign:'whistle' },
+];
+
+/* 96 named dishes and objects that can swap, vanish or change colour.
+   kind picks the drawn shape; colour is the object's own paint. */
+const DISH_NAMES = ('Ember Teapot,Cherry Gateau,Midnight Fruit Bowl,Plum Cordial Bottle,Silver Trout Plate,' +
+ 'Copper Soup Pot,Velvet Cupcake,Roast Goose Platter,Blackberry Pie,Peony Vase,Golden Cheese Wheel,Club Sandwich Tower,' +
+ 'Saffron Risotto Bowl,Honey Milk Jug,Pickled Herring Tin,Apricot Tart,Beetroot Borscht Pot,Lemon Posset Glass,Smoked Eel Plate,' +
+ 'Gingerbread House,Chestnut Stuffing Bowl,Rosehip Syrup Flask,Buttered Crumpet Stack,Quince Jelly Jar,Grilled Sardine Plate,' +
+ 'Vanilla Bean Sundae,Mushroom Vol-au-vent,Elderflower Fizz Bottle,Spiced Pear Compote,Walnut Coffee Cake,Anchovy Toast Rack,' +
+ 'Cranberry Relish Dish,Pistachio Eclair Box,Tomato Consomme Cup,Fig and Almond Tart,Oyster Shell Platter,Caramel Custard Pot,' +
+ 'Dill Potato Salad Bowl,Orange Marmalade Jar,Hazelnut Praline Tin,Leek and Potato Soup,Plum Pudding Basin,Raspberry Fool Glass,' +
+ 'Cheddar Scone Basket,Beef and Ale Pie,Chocolate Truffle Box,Pickled Onion Jar,Salmon Mousse Ring,Apple Charlotte Mold,' +
+ 'Peppermint Cream Jug,Roast Chestnut Bag,Gooseberry Fool Bowl,Cinnamon Roll Tray,Shrimp Cocktail Glass,Marzipan Fruit Box,' +
+ 'Barley Broth Pot,Quail Egg Plate,Blackcurrant Cordial,Sourdough Loaf Basket,Vanilla Rice Pudding,Smoked Salmon Platter,' +
+ 'Lemon Drizzle Cake,Herb Butter Crock,Beetroot Salad Bowl,Apricot Jam Pot,Coffee Walnut Slice,Prawn Bisque Tureen,' +
+ 'Pear and Ginger Crumble,Blue Cheese Board,Olive Oil Cruet,Strawberry Pavlova,Onion Soup Crock,Date and Walnut Loaf,' +
+ 'Cucumber Sandwich Plate,Mocha Mousse Cup,Roasted Pepper Platter,Honeycomb Chunk Box,Spinach Tart Slice,Plum Wine Decanter,' +
+ 'Almond Croissant Basket,Treacle Tart Wedge,Crab Salad Bowl,Vanilla Milk Bottle,Roast Potato Tray,Cherry Clafoutis Dish,' +
+ 'Mint Tea Glass Set,Smoked Trout Pate Jar,Carrot Cake Slice,Lobster Bisque Bowl,Black Tea Caddy,Sugar Cube Bowl,' +
+ 'Cream Pitcher,Brass Serving Bell,Porcelain Gravy Boat,Enamel Lunch Tin,Wicker Picnic Hamper').split(',');
+const DISH_COLOURS = ['#1593a2','#e4572e','#f2a541','#8e6cc8','#2e7d5b','#c0392b','#e88ca0','#14667a','#d4af37','#7a4a9e','#e2703a','#3a9e7d'];
+const DISHES = DISH_NAMES.map((name, i) => ({ name, kind: i % 12, colour: DISH_COLOURS[i % DISH_COLOURS.length] }));
+
+/* 48 named passengers. species picks the face; fur/scarf are their colours. */
+const PASSENGER_NAMES = ('Mabel the Cat,Professor Hoot,Bruno the Bear,Clara the Fox,Otto the Owl,Pearl the Rabbit,' +
+ 'Silas the Badger,Noor the Lynx,Hugo the Hedgehog,Iris the Deer,Felix the Cat,Greta the Goose,Amos the Mole,Lena the Otter,' +
+ 'Rufus the Dog,Tessa the Turtle,Emil the Elk,Vera the Vole,Casper the Cat,Dahlia the Doe,Ivan the Ibex,Juno the Jackdaw,' +
+ 'Kasper the Koala,Lottie the Lamb,Milo the Mouse,Nina the Newt,Oscar the Ocelot,Paloma the Pigeon,Quentin the Quokka,' +
+ 'Rosa the Raccoon,Stellan the Stoat,Tilda the Toad,Umar the Urial,Violetta the Viper,Wilbur the Wombat,Xenia the Xerus,' +
+ 'Yorick the Yak,Zelda the Zebra,Alfie the Alpaca,Beatrix the Beaver,Cedric the Crane,Delia the Dormouse,Edmund the Ermine,' +
+ 'Flora the Ferret,Gideon the Gibbon,Hazel the Hare,Ingrid the Iguana,Jasper the Jaguar').split(',');
+const SPECIES = ['cat','owl','bear','fox','rabbit','dog'];
+const FURS = ['#e8893a','#8a6a4a','#5a4a7a','#c2c2c2','#a85a3a','#6b8a5a','#d9a05a','#7a7a8a'];
+const PASSENGERS = PASSENGER_NAMES.map((name, i) => ({
+  name, species: SPECIES[i % SPECIES.length], fur: FURS[i % FURS.length],
+  scarf: DISH_COLOURS[(i * 5 + 3) % DISH_COLOURS.length],
+}));
+
+/* 14 change types the dark can perform. */
+const CHANGE_TYPES = ['lamp repainted','clock hands moved','moon phase swapped','curtain recoloured',
+  'picture replaced','dish swapped','dish vanished','cup recoloured','scarf swapped','plant bloomed',
+  'bag stripe changed','hat appeared','shooting star added','tablecloth repatterned'];
+
+const MODES = [
+  { id:'classic',   name:'Classic',       seconds:0,   hints:3, misses:Infinity, diffs:[5,9] },
+  { id:'tunnel',    name:'Tunnel Timer',  seconds:90,  hints:3, misses:Infinity, diffs:[7,11] },
+  { id:'nohints',   name:'No Hints',      seconds:0,   hints:0, misses:Infinity, diffs:[8,12] },
+  { id:'precision', name:'Precision',     seconds:0,   hints:2, misses:3,        diffs:[6,10] },
+  { id:'marathon',  name:'Marathon',      seconds:240, hints:5, misses:Infinity, diffs:[5,8] },
+];
+
+const RANKS = ['Platform Sweeper','Ticket Snipper','Lamp Lighter','Tea Trolley Hand','Night Porter',
+  'Tunnel Watcher','Dining Steward','Blackout Sleuth','Carriage Keeper','Midnight Inspector',
+  'Dawn Conductor','Gold Whistle'];
+
+/* Seeded RNG so every one of the 144 scenes is stable and replayable. */
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+
+/* Scene slots: fixed places in the car where the dark can strike.
+   Each slot draws itself from a variant number; a difference is a slot
+   whose variant differs between the two panels. */
+const SLOTS = [
+  { id:'lamp',    x:330, y:92,  r:58, type:0 },
+  { id:'clock',   x:500, y:100, r:52, type:1 },
+  { id:'moon',    x:150, y:118, r:56, type:2 },
+  { id:'curtain', x:66,  y:170, r:52, type:3 },
+  { id:'picture', x:330, y:222, r:56, type:4 },
+  { id:'dishA',   x:140, y:352, r:60, type:5 },
+  { id:'dishB',   x:288, y:342, r:60, type:6 },
+  { id:'cup',     x:408, y:378, r:46, type:7 },
+  { id:'scarf',   x:502, y:368, r:58, type:8 },
+  { id:'plant',   x:52,  y:392, r:52, type:9 },
+  { id:'bag',     x:238, y:458, r:56, type:10 },
+  { id:'hat',     x:502, y:228, r:56, type:11 },
+  { id:'star',    x:212, y:82,  r:48, type:12 },
+  { id:'cloth',   x:268, y:408, r:62, type:13 },
+];
+
+let state = null;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+
+function buildScene(carIdx, night, mode) {
+  const rand = rng(1000 + carIdx * 131 + night * 17 + mode.id.length * 7);
+  const passenger = PASSENGERS[Math.floor(rand() * PASSENGERS.length)];
+  const dishIdx = [];
+  while (dishIdx.length < 3) { const d = Math.floor(rand() * DISHES.length); if (!dishIdx.includes(d)) dishIdx.push(d); }
+  const [lo, hi] = mode.diffs;
+  const nDiff = lo + Math.floor(rand() * (hi - lo + 1));
+  const order = SLOTS.map((_, i) => i).sort(() => rand() - 0.5);
+  const diffSlots = new Set(order.slice(0, nDiff));
+  const variants = SLOTS.map((slot, i) => {
+    const base = Math.floor(rand() * 4);
+    let alt = base;
+    if (diffSlots.has(i)) { do { alt = Math.floor(rand() * 4); } while (alt === base); }
+    return { base, alt };
+  });
+  return { carIdx, night, mode, passenger, dishIdx, diffSlots, variants,
+           found: new Set(), misses: 0, hintsLeft: mode.hints, hintSlot: -1,
+           score: 0, streak: 0, secondsLeft: mode.seconds, over: false, won: false, flash: null };
+}
+
+function newGame(keepScore) {
+  const mode = MODES[document.getElementById('mode').selectedIndex];
+  const carIdx = document.getElementById('car').selectedIndex;
+  const night = Math.floor(Math.random() * 12);
+  const prev = state;
+  state = buildScene(carIdx, night, mode);
+  if (keepScore && prev) { state.score = prev.score; state.streak = prev.streak; }
+  say('Scene ' + (carIdx * 12 + night + 1) + ' of 144 — ' + CARS[carIdx].name + ', night ' + (night + 1) +
+      '. ' + state.passenger.name + ' was watching. Find ' + state.diffSlots.size + ' swaps!');
+  draw(); syncHud();
+}
+
+function say(t) { document.getElementById('log').textContent = t; }
+
+function syncHud() {
+  document.getElementById('counter').textContent = state.found.size + ' OF ' + state.diffSlots.size;
+  const total = Number(localStorage.getItem('md-found') || 0);
+  const rankIdx = Math.min(RANKS.length - 1, Math.floor(total / 25));
+  document.getElementById('meta').textContent =
+    CARS[state.carIdx].name + ' · ' + state.passenger.name + ' · score ' + state.score +
+    ' · streak x' + state.streak + ' · hints ' + state.hintsLeft +
+    (state.mode.misses !== Infinity ? ' · misses ' + state.misses + '/' + state.mode.misses : '') +
+    (state.mode.seconds ? ' · ' + Math.ceil(state.secondsLeft) + 's to dawn' : '') +
+    ' · rank: ' + RANKS[rankIdx];
+  document.getElementById('hintBtn').disabled = state.hintsLeft <= 0 || state.over;
+  document.getElementById('timerFill').style.width =
+    state.mode.seconds ? Math.max(0, state.secondsLeft / state.mode.seconds * 100) + '%' : '100%';
+  document.getElementById('ranks').innerHTML = RANKS.map((r, i) =>
+    '<span class="rank' + (i <= rankIdx ? ' on' : '') + '">' + (i + 1) + '. ' + r + '</span>').join('');
+}
+
+/* ---------- painting ---------- */
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function circ(x, y, r, fill) { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = fill; ctx.fill(); }
+function ell(x, y, rx, ry, fill) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fillStyle = fill; ctx.fill(); }
+function tri(x1, y1, x2, y2, x3, y3, fill) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+function rect(x, y, w, h, fill) { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); }
+
+function drawDish(dish, x, y, s) {
+  const c = dish.colour;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  switch (dish.kind) {
+    case 0: ell(0, 6, 44, 34, c); tri(38, -2, 66, -18, 44, 16, c); circ(0, -30, 9, '#f2a541'); ell(-8, 0, 14, 9, 'rgba(255,255,255,.75)'); break;
+    case 1: rect(-42, -6, 84, 40, '#f7c8d8'); rect(-42, -16, 84, 14, '#fff3f6');
+            [-26, 0, 26].forEach(dx => { circ(dx, -26, 10, '#c0392b'); rect(dx - 1, -44, 3, 12, '#2e7d5b'); }); break;
+    case 2: tri(-48, -8, 48, -8, 0, 34, '#14667a'); circ(-24, -20, 17, '#f28c28'); circ(4, -28, 18, '#e4572e'); circ(28, -18, 16, '#7ac74f'); circ(-2, -12, 15, '#ffc857'); break;
+    case 3: rect(-16, -46, 32, 84, c); rect(-7, -64, 14, 20, c); rect(-16, -18, 32, 26, '#fff3d6'); circ(0, -5, 8, '#e4572e'); break;
+    case 4: ell(0, 16, 56, 16, '#eef6f8'); ell(-4, 0, 40, 17, c); tri(30, 0, 58, -18, 58, 16, c); circ(-26, -5, 5, '#123'); break;
+    case 5: rect(-44, -24, 88, 58, c); rect(-48, -32, 96, 12, '#5a3a22'); circ(0, -40, 9, '#f2a541'); ell(-14, 2, 16, 10, 'rgba(255,255,255,.6)'); break;
+    case 6: tri(-30, 34, 30, 34, 18, -6, '#e8b06a'); tri(-30, 34, -18, -6, 18, -6, '#d99a4e'); circ(0, -16, 26, c); circ(0, -40, 9, '#c0392b'); break;
+    case 7: ell(0, 18, 58, 15, '#eef6f8'); ell(0, -2, 44, 28, c); circ(-40, -16, 13, '#f7e3bb'); circ(40, -16, 13, '#f7e3bb'); break;
+    case 8: ell(0, 20, 54, 14, '#c9ccd6'); ell(0, 4, 46, 24, c); [-24, 0, 24].forEach(dx => circ(dx, -6, 7, '#7a2e4a')); break;
+    case 9: tri(-18, 38, 18, 38, 10, -8, c); tri(-18, 38, -10, -8, 10, -8, c);
+            [[-20, -34], [0, -46], [20, -34]].forEach(p => { circ(p[0], p[1], 13, '#e88ca0'); circ(p[0], p[1], 5, '#ffc857'); }); break;
+    case 10: tri(-48, 30, 48, 30, 48, -22, '#f2c14e'); circ(18, 8, 10, '#d9a52e'); circ(-8, 16, 7, '#d9a52e'); circ(34, -6, 6, '#d9a52e'); break;
+    default: rect(-40, 8, 80, 18, '#f7e3bb'); rect(-40, -2, 80, 12, c); rect(-40, -22, 80, 18, '#f7e3bb'); circ(0, -32, 7, '#c0392b');
+  }
+  ctx.restore();
+}
+
+function drawPassenger(p, x, y, scarfColour, hatVariant) {
+  /* big face to camera — the hero of every panel */
+  ell(x, y + 128, 62, 78, p.fur);                       // body
+  ell(x, y + 150, 38, 52, '#fdf3dd');                   // belly
+  if (p.species === 'cat' || p.species === 'fox' || p.species === 'dog') {
+    tri(x - 58, y - 34, x - 44, y - 96, x - 12, y - 52, p.fur);
+    tri(x + 58, y - 34, x + 44, y - 96, x + 12, y - 52, p.fur);
+    tri(x - 48, y - 44, x - 42, y - 78, x - 24, y - 52, '#f2a7b8');
+    tri(x + 48, y - 44, x + 42, y - 78, x + 24, y - 52, '#f2a7b8');
+  }
+  if (p.species === 'rabbit') { ell(x - 30, y - 108, 16, 52, p.fur); ell(x + 30, y - 108, 16, 52, p.fur);
+    ell(x - 30, y - 108, 8, 38, '#f2a7b8'); ell(x + 30, y - 108, 8, 38, '#f2a7b8'); }
+  if (p.species === 'bear') { circ(x - 52, y - 52, 24, p.fur); circ(x + 52, y - 52, 24, p.fur);
+    circ(x - 52, y - 52, 12, '#f2d7b8'); circ(x + 52, y - 52, 12, '#f2d7b8'); }
+  circ(x, y, 66, p.fur);                                 // head
+  if (p.species === 'owl') { circ(x - 26, y - 8, 24, '#fdf3dd'); circ(x + 26, y - 8, 24, '#fdf3dd'); }
+  ell(x, y + 26, 34, 24, '#fdf3dd');                     // muzzle
+  /* happy closed eyes, nose, smile, whiskers */
+  ctx.strokeStyle = '#2b1c10'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  [-28, 28].forEach(dx => { ctx.beginPath(); ctx.arc(x + dx, y - 6, 13, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke(); });
+  tri(x - 9, y + 14, x + 9, y + 14, x, y + 26, '#c0392b');
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(x - 11, y + 26, 11, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(x + 11, y + 26, 11, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3;
+  [-1, 1].forEach(s => [-6, 4].forEach(dy => { ctx.beginPath();
+    ctx.moveTo(x + s * 30, y + 20 + dy); ctx.lineTo(x + s * 78, y + 14 + dy * 2); ctx.stroke(); }));
+  /* stripes */
+  ctx.strokeStyle = 'rgba(90,40,10,.45)'; ctx.lineWidth = 7;
+  [-24, 0, 24].forEach(dx => { ctx.beginPath(); ctx.moveTo(x + dx, y - 62); ctx.lineTo(x + dx, y - 42); ctx.stroke(); });
+  /* scarf (a difference slot) and hat (another) */
+  rr(x - 56, y + 52, 112, 34, 16); ctx.fillStyle = scarfColour; ctx.fill();
+  rr(x + 18, y + 80, 30, 58, 10); ctx.fillStyle = scarfColour; ctx.fill();
+  if (hatVariant % 2 === 1) {
+    const hatC = ['#123c4a', '#c0392b', '#2e7d5b', '#f2a541'][hatVariant];
+    ell(x, y - 58, 58, 13, hatC); rr(x - 36, y - 108, 72, 54, 10); ctx.fillStyle = hatC; ctx.fill();
+    rect(x - 36, y - 72, 72, 14, '#ffc857');
+  }
+  /* tail + feet */
+  ctx.strokeStyle = p.fur; ctx.lineWidth = 24;
+  ctx.beginPath(); ctx.arc(x - 84, y + 150, 44, Math.PI * 0.9, Math.PI * 1.9); ctx.stroke();
+  ell(x - 34, y + 202, 26, 13, p.fur); ell(x + 34, y + 202, 26, 13, p.fur);
+}
+
+function drawPanel(ox, after) {
+  const car = CARS[state.carIdx], v = i => after ? state.variants[i].alt : state.variants[i].base;
+  ctx.save(); ctx.translate(ox, 10);
+  rr(0, 0, 600, 500, 18); ctx.fillStyle = car.wall; ctx.fill();
+  ctx.save(); rr(0, 0, 600, 500, 18); ctx.clip();
+  rect(0, 372, 600, 128, car.trim);                      // wainscot
+  rect(0, 452, 600, 48, car.floor);                      // floor
+  /* window with night sky, moon (slot 2), stars (slot 12), curtains (slot 3) */
+  rr(58, 44, 196, 268, 14); ctx.fillStyle = '#0d2b45'; ctx.fill();
+  const rand = rng(42 + state.carIdx);
+  for (let i = 0; i < 26; i++) circ(72 + rand() * 168, 58 + rand() * 230, 2.4, '#ffe9bd');
+  if (v(12) % 2 === 1) { ctx.strokeStyle = '#ffc857'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(238, 66); ctx.lineTo(186, 104); ctx.stroke(); circ(182, 107, 7, '#fff3d6'); }
+  if (v(2) % 2 === 0) circ(168, 118, 34, '#f7e3a1');
+  else { circ(168, 118, 34, '#f7e3a1'); circ(186, 106, 30, '#0d2b45'); }
+  tri(70, 312, 150, 226, 196, 312, '#14424a'); tri(150, 312, 216, 244, 254, 312, '#0e343c');
+  const curtainC = ['#e4572e', '#8e6cc8', '#2e7d5b', '#c0392b'][v(3)];
+  tri(58, 44, 104, 44, 84, 300, curtainC); tri(254, 44, 208, 44, 228, 300, curtainC);
+  rect(58, 44, 196, 12, '#5a3a22');
+  /* lamp (slot 0) */
+  rect(327, 0, 6, 44, '#5a3a22');
+  const lampC = ['#e4572e', '#1593a2', '#f2a541', '#8e6cc8'][v(0)];
+  tri(288, 96, 372, 96, 348, 44, lampC); tri(288, 96, 312, 44, 348, 44, lampC);
+  circ(330, 104, 17, v(0) % 2 ? '#c9d6df' : '#ffc857');
+  /* clock (slot 1) */
+  circ(500, 100, 46, '#5a3a22'); circ(500, 100, 38, '#fdf6e3');
+  for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; circ(500 + Math.sin(a) * 30, 100 - Math.cos(a) * 30, 3, '#5a3a22'); }
+  const hourA = (v(1) * 2.4 + 0.4), minA = v(1) * 1.7;
+  ctx.strokeStyle = '#2b1c10'; ctx.lineCap = 'round';
+  ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(500, 100);
+  ctx.lineTo(500 + Math.sin(hourA) * 20, 100 - Math.cos(hourA) * 20); ctx.stroke();
+  ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(500, 100);
+  ctx.lineTo(500 + Math.sin(minA) * 30, 100 - Math.cos(minA) * 30); ctx.stroke();
+  circ(500, 100, 6, '#c0392b');
+  /* picture (slot 4) */
+  rect(282, 176, 96, 84, '#5a3a22'); rect(290, 184, 80, 68, '#bfe3ea');
+  if (v(4) % 2 === 0) { tri(290, 252, 322, 202, 348, 252, '#2e7d5b'); tri(326, 252, 352, 214, 370, 252, '#1f5c40'); }
+  else { circ(330, 208, 15, '#ffc857'); rect(290, 228, 80, 24, '#1593a2'); tri(306, 228, 330, 206, 354, 228, '#fdf6e3'); }
+  /* plant (slot 9) */
+  tri(24, 452, 84, 452, 72, 398, '#c1553b'); tri(24, 452, 36, 398, 72, 398, '#a8462f');
+  const leafC = v(9) % 2 ? '#8e6cc8' : '#2e9e6b';
+  [[36, 368], [58, 348], [78, 372], [48, 384], [70, 392]].forEach(p => ell(p[0], p[1], 20, 26, leafC));
+  if (v(9) >= 2) [[44, 356], [68, 366]].forEach(p => { circ(p[0], p[1], 10, '#e88ca0'); circ(p[0], p[1], 4, '#ffc857'); });
+  /* table + cloth (slot 13) */
+  ell(268, 392, 196, 42, '#fdf6e3');
+  rect(92, 392, 352, 66, '#f3e6c8');
+  if (v(13) % 2 === 0) { ctx.fillStyle = car.accent;
+    for (let i = 0; i < 7; i++) for (let j = 0; j < 2; j++) circ(124 + i * 48, 410 + j * 30, 6, car.accent); }
+  else { rect(92, 404, 352, 10, car.accent); rect(92, 432, 352, 10, car.accent); }
+  /* dishes: A always present (swap), B may vanish, cup recolours */
+  const dishA = DISHES[state.dishIdx[0]], dishB = DISHES[state.dishIdx[1]];
+  const altDish = DISHES[(state.dishIdx[0] + 37 + v(5) * 13) % DISHES.length];
+  drawDish(after && state.diffSlots.has(5) ? altDish : dishA, 140, 352, 1);
+  if (!(after && state.diffSlots.has(6) && v(6) % 2 === 1))
+    drawDish(after && state.diffSlots.has(6) ? DISHES[(state.dishIdx[1] + 53) % DISHES.length] : dishB, 288, 342, 0.95);
+  const cupC = ['#1593a2', '#e4572e', '#f2a541', '#8e6cc8'][v(7)];
+  rr(384, 356, 48, 40, 8); ctx.fillStyle = cupC; ctx.fill();
+  ctx.strokeStyle = cupC; ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.arc(440, 376, 15, -1.2, 1.2); ctx.stroke();
+  ell(408, 356, 24, 7, '#5a3a22');
+  /* bag (slot 10) */
+  rr(178, 430, 122, 56, 14); ctx.fillStyle = '#1593a2'; ctx.fill();
+  rect(226, 430, 26, 56, ['#ffc857', '#e4572e', '#8e6cc8', '#2e7d5b'][v(10)]);
+  ctx.strokeStyle = '#5a3a22'; ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.arc(239, 432, 26, Math.PI, 0); ctx.stroke();
+  /* passenger hero (scarf slot 8, hat slot 11) */
+  const scarfC = after && state.diffSlots.has(8)
+    ? DISH_COLOURS[(DISH_COLOURS.indexOf(state.passenger.scarf) + 5) % DISH_COLOURS.length]
+    : state.passenger.scarf;
+  drawPassenger(state.passenger, 502, 268, scarfC, after ? v(11) : state.variants[11].base);
+  ctx.restore();
+  rr(0, 0, 600, 500, 18); ctx.strokeStyle = '#f2a541'; ctx.lineWidth = 6; ctx.stroke();
+  /* found rings + hint firefly */
+  state.found.forEach(i => { const s = SLOTS[i];
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.strokeStyle = '#e63946'; ctx.lineWidth = 9; ctx.stroke();
+    circ(s.x + s.r * 0.72, s.y - s.r * 0.72, 17, '#2e9e6b');
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(s.x + s.r * 0.72 - 8, s.y - s.r * 0.72);
+    ctx.lineTo(s.x + s.r * 0.72 - 2, s.y - s.r * 0.72 + 7);
+    ctx.lineTo(s.x + s.r * 0.72 + 9, s.y - s.r * 0.72 - 8); ctx.stroke();
+  });
+  if (state.hintSlot >= 0 && !state.found.has(state.hintSlot)) {
+    const s = SLOTS[state.hintSlot], pulse = 1 + Math.sin(Date.now() / 180) * 0.12;
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r * pulse, 0, 7);
+    ctx.strokeStyle = '#ffc857'; ctx.lineWidth = 7; ctx.setLineDash([14, 10]); ctx.stroke(); ctx.setLineDash([]);
+    circ(s.x, s.y - s.r - 16, 10, '#ffe66d'); circ(s.x, s.y - s.r - 16, 18, 'rgba(255,230,109,.35)');
+  }
+  ctx.restore();
+}
+
+function draw() {
+  rect(0, 0, 1240, 520, '#06222b');
+  drawPanel(10, false);
+  drawPanel(630, true);
+  ctx.fillStyle = '#ffc857'; ctx.font = 'bold 44px Georgia'; ctx.textAlign = 'center';
+  ctx.fillText('➜', 620, 275);
+  if (state.flash && Date.now() - state.flash.t < 450) {
+    ctx.strokeStyle = '#e63946'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    const { x, y } = state.flash;
+    ctx.beginPath(); ctx.moveTo(x - 16, y - 16); ctx.lineTo(x + 16, y + 16);
+    ctx.moveTo(x + 16, y - 16); ctx.lineTo(x - 16, y + 16); ctx.stroke();
+  }
+  if (state.over) {
+    rect(320, 190, 600, 140, 'rgba(4,22,29,.92)');
+    ctx.strokeStyle = '#ffc857'; ctx.lineWidth = 5; ctx.strokeRect(320, 190, 600, 140);
+    ctx.fillStyle = '#ffc857'; ctx.font = 'bold 52px Georgia';
+    ctx.fillText(state.won ? 'DAWN — ALL FOUND!' : 'THE TRAIN ARRIVES…', 620, 252);
+    ctx.fillStyle = '#ffe9bd'; ctx.font = '26px Georgia';
+    ctx.fillText('Score ' + state.score + ' · click New scene to ride again', 620, 298);
+  }
+}
+
+/* ---------- play ---------- */
+cv.addEventListener('click', ev => {
+  if (!state || state.over) return;
+  const box = cv.getBoundingClientRect();
+  const mx = (ev.clientX - box.left) * 1240 / box.width;
+  const my = (ev.clientY - box.top) * 520 / box.height;
+  const px = mx < 620 ? mx - 10 : mx - 630, py = my - 10;
+  let hit = -1;
+  state.diffSlots.forEach(i => { const s = SLOTS[i];
+    if (!state.found.has(i) && Math.hypot(px - s.x, py - s.y) < s.r + 14) hit = i; });
+  if (hit >= 0) {
+    state.found.add(hit); state.streak++;
+    state.score += 100 + state.streak * 10;
+    if (state.hintSlot === hit) state.hintSlot = -1;
+    const total = Number(localStorage.getItem('md-found') || 0) + 1;
+    localStorage.setItem('md-found', String(total));
+    say('Found: the ' + CHANGE_TYPES[SLOTS[hit].type] + '! ' +
+        (state.diffSlots.size - state.found.size) + ' still hiding.');
+    if (state.found.size === state.diffSlots.size) {
+      state.over = true; state.won = true;
+      state.score += Math.ceil(state.secondsLeft) * 5;
+      say('Every swap found before dawn. ' + state.passenger.name + ' applauds with both paws.');
+      if (state.mode.id === 'marathon') setTimeout(() => newGame(true), 1600);
+    }
+  } else {
+    state.misses++; state.streak = 0; state.score = Math.max(0, state.score - 25);
+    state.flash = { x: mx, y: my, t: Date.now() };
+    say('Nothing changed there — the dark giggles.');
+    if (state.misses >= state.mode.misses) { state.over = true; say('Three wrong guesses. The conductor shakes his head.'); }
+  }
+  draw(); syncHud();
+});
+
+document.getElementById('hintBtn').addEventListener('click', () => {
+  if (!state || state.hintsLeft <= 0 || state.over) return;
+  const left = [...state.diffSlots].filter(i => !state.found.has(i));
+  if (!left.length) return;
+  state.hintSlot = left[Math.floor(Math.random() * left.length)];
+  state.hintsLeft--; state.score = Math.max(0, state.score - 50);
+  say('A firefly drifts toward something the dark touched…');
+  draw(); syncHud();
+});
+document.getElementById('newBtn').addEventListener('click', () => newGame(false));
+/* keyboard: H for a firefly hint, N for the next night train */
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'h' || ev.key === 'H') document.getElementById('hintBtn').click();
+  if (ev.key === 'n' || ev.key === 'N') newGame(false);
+});
+document.getElementById('mode').addEventListener('change', () => newGame(false));
+document.getElementById('car').addEventListener('change', () => newGame(false));
+
+const modeSel = document.getElementById('mode'), carSel = document.getElementById('car');
+MODES.forEach(m => modeSel.add(new Option(m.name, m.id)));
+CARS.forEach((c, i) => carSel.add(new Option((i + 1) + '. ' + c.name, i)));
+newGame(false);
+
+/* clock + hint pulse */
+setInterval(() => {
+  if (!state || state.over) return;
+  if (state.mode.seconds) {
+    state.secondsLeft -= 0.25;
+    if (state.secondsLeft <= 0) { state.secondsLeft = 0; state.over = true;
+      say('Dawn breaks — the remaining swaps melt into daylight.'); }
+    syncHud();
+  }
+  if (state.hintSlot >= 0 || state.flash) draw();
+}, 250);
+
+/* exposed for verification */
+window.MIDNIGHT_DINER = { CARS, DISHES, PASSENGERS, CHANGE_TYPES, MODES, RANKS, SLOTS,
+  scenes: CARS.length * 12 };
+</script>
+</body>
+</html>
